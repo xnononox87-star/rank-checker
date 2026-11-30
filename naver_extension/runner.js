@@ -110,6 +110,115 @@ async function runSite(site, run, kws, wantIncog) {
   } catch (e) { log(`[${S.label}] 오류로 멈췄어요: ${e.message}`, "err"); }
 }
 
+// ---------------------------------------------------------------- 네이버: 사람처럼 (메인 → 검색 → 쇼핑 탭 → 가격비교)
+function waitNewTab(openerId, ms) {
+  return new Promise(resolve => {
+    const on = t => { if (t.openerTabId === openerId) { chrome.tabs.onCreated.removeListener(on); resolve(t.id); } };
+    chrome.tabs.onCreated.addListener(on);
+    setTimeout(() => { chrome.tabs.onCreated.removeListener(on); resolve(null); }, ms);
+  });
+}
+async function waitUrl(tabId, re, ms) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    try { const t = await chrome.tabs.get(tabId); if (re.test(t.url || "")) return true; } catch (e) { return false; }
+    await sleep(500);
+  }
+  return false;
+}
+const human = (a, b) => sleep(a + Math.random() * (b - a));
+
+async function naverOneKeyword(tabId, kw) {
+  // 1) 네이버 메인
+  await chrome.tabs.update(tabId, { url: "https://www.naver.com/" });
+  await waitLoaded(tabId); await human(2000, 4000);
+  // 2) 검색창에 입력하고 검색
+  const ok = (await chrome.scripting.executeScript({ target: { tabId }, args: [kw], func: async (kw) => {
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const q = document.querySelector('#query, input[name="query"]');
+    if (!q) return false;
+    q.focus(); q.value = "";
+    for (const ch of kw) { q.value += ch; q.dispatchEvent(new Event("input", { bubbles: true })); await sleep(120 + Math.random() * 180); }
+    await sleep(400 + Math.random() * 500);
+    const btn = document.querySelector('#search-btn, #search_btn, button.btn_search, button[type="submit"]');
+    if (btn) btn.click(); else if (q.form) q.form.submit(); else return false;
+    return true;
+  } }))[0].result;
+  if (!ok) await chrome.tabs.update(tabId, { url: "https://search.naver.com/search.naver?query=" + encodeURIComponent(kw) });
+  await waitUrl(tabId, /search\.naver\.com/, 15000);
+  await waitLoaded(tabId); await human(2500, 4500);
+  // 3) 쇼핑 탭 클릭
+  const newTab = waitNewTab(tabId, 12000);
+  const clicked = (await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+    const links = [...document.querySelectorAll("a")].filter(a => (a.innerText || "").trim() === "쇼핑");
+    const a = links.find(x => x.closest('[role="tablist"], .api_flicking_wrap, .lnb_menu, nav, .flick_bx')) || links[0];
+    if (!a) return false;
+    a.click(); return true;
+  } }))[0].result;
+  let shopTab = tabId;
+  if (clicked) {
+    const nt = await newTab;
+    if (nt) shopTab = nt;
+  }
+  await waitUrl(shopTab, /shopping\.naver\.com/, 15000);
+  await waitLoaded(shopTab); await human(3000, 5000);
+  // 4) 화면을 건드리지 않고 읽기 (데이터가 없으면 그때만 화면 칸 읽기)
+  let data = (await chrome.scripting.executeScript({ target: { tabId: shopTab }, func: collectNaverPassive }))[0].result;
+  if ((data.items || []).length < 5 && !data.blocked && !data.login && !data.captcha) {
+    data = (await chrome.scripting.executeScript({ target: { tabId: shopTab }, func: collectNaver }))[0].result;
+    data.source = "screen";
+  }
+  return { data, shopTab };
+}
+
+async function runNaverHuman(run, kws, wantIncog) {
+  let incog = wantIncog, winId = null, tabId = null;
+  const openWin = async () => {
+    try {
+      const w = await chrome.windows.create({ incognito: incog, focused: false, width: 1300, height: 900, url: "https://www.naver.com/" });
+      winId = w.id; tabId = w.tabs && w.tabs[0] ? w.tabs[0].id : (await chrome.tabs.query({ windowId: w.id }))[0].id;
+      await waitLoaded(tabId);
+    } catch (e) {
+      if (incog) { incog = false; return openWin(); }
+      throw e;
+    }
+  };
+  try { await openWin(); } catch (e) { log("[네이버] 창을 열지 못했어요: " + e.message, "err"); return; }
+  log(`[네이버] ${incog ? "시크릿" : "일반"} 창에서 네이버 메인 → 검색 → 쇼핑 탭 순서로 확인할게요.`);
+  for (let i = 0; i < kws.length; i++) {
+    const kw = kws[i];
+    log(`[네이버] (${i + 1}/${kws.length}) '${kw}' 네이버 메인에서 검색 중...`);
+    let res;
+    try { res = await naverOneKeyword(tabId, kw); }
+    catch (e) { log(`[네이버] '${kw}' 진행 중 오류: ${e.message}`, "err"); continue; }
+    let { data, shopTab } = res;
+    if (data.login && incog) {
+      log("[네이버] 시크릿 창에서 로그인을 요구해서 일반 창으로 바꿀게요.", "err");
+      try { await chrome.windows.remove(winId); } catch (e) {}
+      incog = false; await openWin();
+      try { ({ data, shopTab } = await naverOneKeyword(tabId, kw)); } catch (e) {}
+    }
+    if (data.captcha) {
+      log("[네이버] ⚠️ 보안 확인이 떴어요. 앞으로 띄운 창에서 직접 풀어 주세요 (3분 기다려요)", "err");
+      try { await chrome.tabs.update(shopTab, { active: true }); await chrome.windows.update(winId, { focused: true }); } catch (e) {}
+      for (let k = 0; k < 60; k++) {
+        await sleep(3000);
+        try { const st = (await chrome.scripting.executeScript({ target: { tabId: shopTab }, func: collectNaverPassive }))[0].result; if (!st.captcha) { data = st; break; } } catch (e) {}
+      }
+    }
+    // 우리 상품 썸네일: 데이터에 사진 주소가 있으면 그대로, 없을 때만 캡처
+    if (data.source === "screen" && !data.blocked) await addShots(shopTab, data);
+    try {
+      await fetch(API + "/result", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: run, site: "naver", keyword: kw, incognito: incog, ...data }) });
+    } catch (e) { log("순위 확인 프로그램과 연결이 끊겼어요.", "err"); break; }
+    if (shopTab !== tabId) { try { await chrome.tabs.remove(shopTab); } catch (e) {} }
+    if (data.blocked) { log("[네이버] 접속이 제한됐어요. 네이버 확인을 멈출게요. 며칠 쉬었다가 다시 해 주세요.", "err"); break; }
+    log(`[네이버] '${kw}' 완료 (${(data.items || []).length}개 상품)`, "ok");
+    if (i < kws.length - 1) await human(60000, 180000);   // 사람처럼 1~3분 불규칙 간격
+  }
+}
+
 async function start(run, kws, sites, auto) {
   btn.disabled = true; logBox.innerHTML = "";
   try { OURS = await (await fetch(API + "/ours")).json(); } catch (e) {}
@@ -117,8 +226,8 @@ async function start(run, kws, sites, auto) {
   try { wantIncog = await chrome.extension.isAllowedIncognitoAccess(); } catch (e) {}
   log(wantIncog ? "웨일 시크릿 창에서 키워드마다 새 탭으로 검색할게요. (끝나도 탭은 남겨 둬요)" : "⚠️ 시크릿 창 사용이 허용되지 않아 일반 창으로 검색해요.", wantIncog ? "" : "err");
   log(`키워드 ${kws.length}개 × ${sites.map(s => SITES[s].label).join("·")} (차단을 피하려고 키워드 사이 쿠팡 40~80초, 네이버 1~2분씩 쉬어요)`);
-  // 네이버는 시크릿 창에서 로그인·차단이 잦아서 처음부터 로그인된 일반 창으로
-  await Promise.all(sites.map(s => runSite(s, run, kws, s === "naver" ? false : wantIncog)));
+  // 네이버는 CH님이 직접 하는 순서 그대로(시크릿 창 → 네이버 메인 → 검색 → 쇼핑 탭), 쿠팡은 시크릿 창 새 탭
+  await Promise.all(sites.map(s => s === "naver" ? runNaverHuman(run, kws, wantIncog) : runSite(s, run, kws, wantIncog)));
   try { await fetch(API + "/done", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ run_id: run }) }); } catch (e) {}
   log("끝났어요! 순위 확인 프로그램 화면에 자동으로 반영돼요. 검색한 창·탭은 비교해 보시라고 남겨 뒀어요.", "ok");
   btn.disabled = false;

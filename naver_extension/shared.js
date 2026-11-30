@@ -58,6 +58,49 @@ async function collectNaver() {
   return { text: text.slice(0, 60000), blocked, captcha, login, url: location.href, items, images };
 }
 
+// 네이버 가격비교를 화면을 건드리지 않고 읽기: 페이지에 이미 들어 있는 상품 데이터(__NEXT_DATA__)를 그대로 읽는다
+function collectNaverPassive() {
+  const text = document.body ? (document.body.innerText || "") : "";
+  const head = text.slice(0, 3000);
+  const blocked = /접속이 일시적으로 제한|비정상적인 접근/.test(head);
+  const login = /nid\.naver\.com/.test(location.host) || (!!document.querySelector('input[type="password"]') && /로그인/.test(head));
+  const captcha = !blocked && !login && /보안 확인|자동입력 방지|영수증|정답을 입력|실제 사용자/.test(head);
+  let items = [];
+  try {
+    const el = document.getElementById("__NEXT_DATA__");
+    const root = el ? JSON.parse(el.textContent) : null;
+    // 상품 목록처럼 생긴 배열(상품명·판매처가 들어 있는 객체 여러 개)을 찾아 가장 긴 것을 쓴다
+    let best = [];
+    const seen = new Set();
+    const walk = (o, d) => {
+      if (!o || typeof o !== "object" || d > 14 || seen.has(o)) return;
+      seen.add(o);
+      if (Array.isArray(o)) {
+        const prods = o.map(x => (x && x.item) ? x.item : x).filter(x => x && typeof x === "object" && (x.productTitle || x.productName));
+        if (prods.length >= 5 && prods.length > best.length) best = prods;
+        o.forEach(x => walk(x, d + 1));
+      } else Object.values(o).forEach(x => walk(x, d + 1));
+    };
+    walk(root, 0);
+    items = best.map(p => {
+      const malls = [];
+      for (const k of ["lowMallList", "mallInfoCache", "lowMallInfo", "mallList"]) {
+        const v = p[k];
+        if (Array.isArray(v)) v.forEach(m => m && (m.name || m.mallName) && malls.push(m.name || m.mallName));
+      }
+      return { title: (p.productTitle || p.productName || "").replace(/<[^>]+>/g, ""),
+               mall: p.mallName || (p.mallInfo && p.mallInfo.name) || "",
+               mall_list: malls.join("\n"),
+               text: [p.productTitle, p.productName, p.mallName, p.brand, p.maker].filter(Boolean).join("\n"),
+               ad: !!(p.adId || p.adcrUrl), img: p.imageUrl || p.productImageUrl || "", alts: "" };
+    });
+  } catch (e) {}
+  // 화면에 이미 그려진 상품 칸 수(스크롤 없이)
+  const domCount = [...document.querySelectorAll("a, button, span, em, div, p")]
+    .filter(el => /^\s*(신고하기|정보\s*수정\s*요청)\s*$/.test(el.textContent || "") && el.children.length <= 1).length;
+  return { text: text.slice(0, 60000), blocked, captcha, login, url: location.href, items, domCount, source: "data" };
+}
+
 // 쿠팡: 상품 칸이 가장 많이 모여 있는 목록 = 검색 결과 본문 (배너·추천 줄은 뺀다), 왼쪽 위부터 순서대로
 async function collectCoupang() {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
