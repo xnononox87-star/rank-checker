@@ -350,6 +350,43 @@ with tab1:
                         else:
                             st.caption("쿠팡 순위는 시크릿 창에서 검색했을 때 검색 결과 목록 맨 위 왼쪽부터 센 순서예요.")
 
+        # ------------------------------------------------ 20위 밖 키워드 개선할 점
+        reports = []
+        for kw in kws if kws else cfg["keywords"]:
+            for plat in ("naver", "coupang"):
+                r = res[plat].get(kw)
+                if r and "items" in r:
+                    rep = E.analyze(kw, plat, r["items"], cfg)
+                    if rep:
+                        reports.append(rep)
+        st.write("")
+        st.subheader("🛠 개선할 점 (우리 최고 순위가 20위 밖인 키워드)")
+        if not reports:
+            st.success("이번 확인에서는 모든 키워드가 20위 안에 있어요.")
+        for rep in reports:
+            head = f"{rep['best']}위" if rep["best"] else "1페이지에 없음"
+            with st.container(border=True):
+                st.markdown(f"**{rep['keyword']} · {rep['name']} · 지금 {head}**"
+                            + (f"  <span style='color:#666;font-size:0.85rem'>({rep['best_mall']} — {rep['best_title'][:40]})</span>" if rep["best"] else ""),
+                            unsafe_allow_html=True)
+                c1, c2 = st.columns([1, 1])
+                with c1:
+                    st.markdown("**왜 밀리는지**")
+                    for w in rep["why"]:
+                        st.markdown(f"- {w}")
+                    st.markdown("**20위 안으로 올리려면**")
+                    for i, t in enumerate(rep["todo"], 1):
+                        st.markdown(f"{i}. {t}")
+                with c2:
+                    st.markdown("**상위 상품 vs 우리 상품**")
+                    st.dataframe(pd.DataFrame(rep["compare"], columns=["항목", "상위 10개", "우리 최고 순위 상품"]),
+                                 hide_index=True, width="stretch")
+                    st.markdown("**지금 상위 5개**")
+                    st.dataframe(pd.DataFrame(rep["top"]).rename(columns={"rank": "순위", "title": "상품명", "mall": "상점", "price": "가격", "reviews": "리뷰"}),
+                                 hide_index=True, width="stretch")
+        if reports:
+            st.caption("가격·리뷰 수는 검색 화면에 보이는 숫자로 계산했어요. 화면에 안 보이는 값은 '-'로 나와요. 상품명을 바꾼 뒤에는 순위가 반영되기까지 보통 며칠 걸려요.")
+
     with st.expander("📅 지난 기록"):
         hist = E.load_history()
         if hist:

@@ -943,8 +943,39 @@ def _items_from_dom(raw, cfg):
         elif not mall and it.get("mall_list"):
             mall = "가격비교"
         out.append({"rank": i, "title": title[:80], "mall": mall, "ad": bool(it.get("ad")), "ours": ours,
-                    "thumb_url": (it.get("shot") or it.get("img", "")) if ours else ""})
+                    "thumb_url": (it.get("shot") or it.get("img", "")) if ours else "",
+                    "catalog": bool(it.get("mall_list")), **_card_facts(it.get("text") or "", "naver")})
     return out
+
+
+def _num(s):
+    try:
+        return int(str(s).replace(",", ""))
+    except Exception:
+        return None
+
+
+def _card_facts(text, plat, price=""):
+    """상품 칸 글자에서 가격·리뷰 수·구매 수·배송 표시 뽑기 (분석용)"""
+    t = text or ""
+    f = {"price_num": _num(price) if price else None, "reviews": None, "buys": None, "rocket": False, "free_ship": False}
+    if f["price_num"] is None:
+        for m in re.finditer(r"(\d[\d,]{2,})\s*원", t):
+            v = _num(m.group(1))
+            if v and v >= 1000:
+                f["price_num"] = v
+                break
+    m = re.search(r"리뷰\s*\(?\s*(\d[\d,]*)", t)
+    if not m and plat == "coupang":
+        m = re.search(r"\((\d[\d,]*)\)", t)
+    if m:
+        f["reviews"] = _num(m.group(1))
+    m = re.search(r"구매\s*(?:건수)?\s*(\d[\d,]*)", t)
+    if m:
+        f["buys"] = _num(m.group(1))
+    f["rocket"] = bool(re.search(r"로켓배송|로켓그로스|판매자로켓|로켓직구|내일\(.\)\s*도착|도착 보장", t))
+    f["free_ship"] = bool(re.search(r"무료배송", t))
+    return f
 
 
 def parse_inbox_coupang(run, cfg, shot_dir=None):
@@ -967,7 +998,8 @@ def parse_inbox_coupang(run, cfg, shot_dir=None):
                           "product_id": it.get("product_id", ""), "ad": False, "ours": ours,
                           "mall": coupang_stores(cfg, ids) if ours else "",
                           "thumb_url": (it.get("shot") or it.get("img", "")) if ours else "",
-                          "link": f"https://www.coupang.com/vp/products/{it.get('product_id', '')}"})
+                          "link": f"https://www.coupang.com/vp/products/{it.get('product_id', '')}",
+                          **_card_facts((it.get("text") or "") + "\n" + (it.get("alts") or ""), "coupang", it.get("price", ""))})
         out[kw] = {"items": items}
     return out
 
@@ -1003,3 +1035,136 @@ def parse_inbox(run, cfg):
 
 def now_str():
     return dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+# ---------------------------------------------------------------- 20위 밖 키워드 개선 분석
+_STOP = {"1개", "세트", "용", "및", "the", "x", "+", "-", "/", "무료배송", "당일발송"}
+
+
+def _tokens(title):
+    return [w for w in re.split(r"[\s,/()\[\]+·|_-]+", (title or "").lower()) if len(w) >= 2 and w not in _STOP]
+
+
+def _median(vals):
+    v = sorted(x for x in vals if x is not None)
+    if not v:
+        return None
+    n = len(v)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) // 2
+
+
+def _won(v):
+    return f"{v:,}원" if v else "-"
+
+
+def _j(word, a, b):
+    """받침에 맞는 조사 (을/를, 은/는, 이/가, 으로/로)"""
+    c = (word or " ")[-1]
+    if not ("가" <= c <= "힣"):
+        return word + b
+    jong = (ord(c) - 0xAC00) % 28
+    if a == "으로":
+        return word + ("로" if jong in (0, 8) else "으로")
+    return word + (a if jong else b)
+
+
+def analyze(kw, plat, items, cfg, goal=20):
+    """우리 상품 최고 순위가 goal위 밖이면, 상위 상품과 비교해서 왜 밀리는지와 할 일을 정리"""
+    if not items:
+        return None
+    ours = [it for it in items if it.get("ours")]
+    best = min(ours, key=lambda x: x["rank"]) if ours else None
+    if best and best["rank"] <= goal:
+        return None
+    top = [it for it in items if not it.get("ours")][:10]
+    k = _norm(kw)
+    name = "네이버 가격비교" if plat == "naver" else "쿠팡"
+
+    def kw_pos(title):
+        t = _norm(title)
+        return t.find(k) if k in t else -1
+
+    top_has_kw = sum(1 for it in top if kw_pos(it["title"]) >= 0)
+    top_front = sum(1 for it in top if 0 <= kw_pos(it["title"]) <= 12)
+    top_len = _median([len(it["title"]) for it in top])
+    top_price = _median([it.get("price_num") for it in top])
+    top_rev = _median([it.get("reviews") for it in top])
+    top_buys = _median([it.get("buys") for it in top])
+    rocket_share = sum(1 for it in top if it.get("rocket"))
+    catalog_share = sum(1 for it in top if it.get("catalog"))
+    # 상위 상품명에 자주 나오는 단어
+    cnt = {}
+    for it in top:
+        for w in set(_tokens(it["title"])):
+            cnt[w] = cnt.get(w, 0) + 1
+    common = [w for w, c in sorted(cnt.items(), key=lambda x: -x[1]) if c >= max(3, len(top) * 0.3) and _norm(w) != k][:8]
+
+    rows = [("상위 10개 평균 모습", "", "")]
+    compare = []
+    compare.append(("상품명에 키워드 그대로 들어감", f"{top_has_kw}/{len(top)}개", ("들어 있음" if best and kw_pos(best["title"]) >= 0 else ("없음" if best else "-"))))
+    compare.append(("키워드가 상품명 앞쪽(12자 안)", f"{top_front}/{len(top)}개", ("앞쪽" if best and 0 <= kw_pos(best["title"]) <= 12 else ("뒤쪽/없음" if best else "-"))))
+    compare.append(("상품명 길이(중간값)", f"{top_len or '-'}자", f"{len(best['title'])}자" if best else "-"))
+    if top_price:
+        compare.append(("가격(중간값)", _won(top_price), _won(best.get("price_num")) if best else "-"))
+    if top_rev is not None:
+        compare.append(("리뷰 수(중간값)", f"{top_rev:,}개", (f"{best['reviews']:,}개" if best and best.get("reviews") is not None else ("0개/안 보임" if best else "-"))))
+    if top_buys is not None:
+        compare.append(("구매 수(중간값)", f"{top_buys:,}건", (f"{best['buys']:,}건" if best and best.get("buys") is not None else "-")))
+    if plat == "coupang":
+        compare.append(("로켓배송 표시", f"{rocket_share}/{len(top)}개", ("있음" if best and best.get("rocket") else ("없음" if best else "-"))))
+    else:
+        compare.append(("가격비교 묶음(카탈로그) 상품", f"{catalog_share}/{len(top)}개", ("묶음" if best and best.get("catalog") else ("단독" if best else "-"))))
+
+    why, todo = [], []
+    if not best:
+        why.append(f"{name} 1페이지({len(items)}위까지)에 우리 상품이 하나도 없어요. 이 키워드와 '맞는 상품'으로 잘 인식되지 않거나, 판매·리뷰 실적이 아직 적은 상태예요.")
+    else:
+        why.append(f"우리 상품 중 가장 높은 게 {best['rank']}위({best.get('mall') or '우리 상점'})예요. 목표 {goal}위 안까지 {best['rank'] - goal}계단 남았어요.")
+    # 상품명
+    bp = kw_pos(best["title"]) if best else -1
+    if best and bp < 0:
+        why.append(f"상품명에 '{kw}'{_j(kw, '이', '가')[len(kw):]} 붙어 있는 그대로 안 들어 있어요. 상위 {len(top)}개 중 {top_has_kw}개는 그대로 넣었어요.")
+        todo.append(f"상품명 맨 앞쪽에 '{kw}'{_j(kw, '을', '를')[len(kw):]} 띄어쓰기 없이 그대로 넣어 보세요.")
+    elif best and bp > 12 and top_front >= len(top) / 2:
+        why.append(f"상품명에 '{kw}'{_j(kw, '은', '는')[len(kw):]} 있지만 뒤쪽({bp + 1}번째 글자)에 있어요. 상위 상품 대부분은 앞쪽에 둬요.")
+        todo.append(f"'{kw}'{_j(kw, '을', '를')[len(kw):]} 상품명 앞 12자 안으로 옮겨 보세요.")
+    if best and top_len and len(best["title"]) > top_len * 1.6:
+        why.append(f"상품명이 {len(best['title'])}자로 상위 상품(약 {top_len}자)보다 많이 길어요. 키워드가 묻히고 관련 없는 단어 때문에 맞는 상품 판단이 흐려질 수 있어요.")
+        todo.append(f"상품명을 {top_len}~{int(top_len * 1.3)}자 정도로 줄이고, 이 키워드와 상관없는 단어는 빼 보세요.")
+    if common:
+        miss = [w for w in common if not best or w not in best["title"].lower()]
+        if miss:
+            todo.append("상위 상품명에 자주 나오는 단어: " + ", ".join(common) + (f" — 우리 상품명에 없는 것: {', '.join(miss)}" if best else "") +
+                        ". 우리 상품에 맞는 단어만 골라 넣어 보세요.")
+    # 가격
+    if best and top_price and best.get("price_num"):
+        gap = (best["price_num"] - top_price) / top_price
+        if gap >= 0.2:
+            why.append(f"가격이 {_j(_won(best['price_num']), '으로', '로')} 상위 상품 중간값({_won(top_price)})보다 {int(gap * 100)}% 비싸요. 비교해 보고 다른 상품을 누르는 사람이 많아져 클릭·구매율이 떨어져요.")
+            todo.append(f"같은 사이즈 기준으로 {_won(int(top_price * 1.1))} 안쪽 옵션을 대표(첫 화면 가격)로 보이게 하거나, 구성을 나눠 낮은 가격 옵션을 만들어 보세요.")
+    elif not best and top_price:
+        todo.append(f"상위 상품 가격 중간값은 {_won(top_price)}예요. 우리 대표 가격이 이보다 20% 넘게 비싸면 대표 옵션 가격을 조정해 보세요.")
+    # 리뷰·판매
+    br = best.get("reviews") if best else None
+    if top_rev and (br is None or br < top_rev / 3):
+        why.append(f"리뷰가 {'안 보이거나 ' if br is None else ''}{(br or 0):,}개로 상위 상품 중간값({top_rev:,}개)보다 훨씬 적어요. {name}은 판매·리뷰 실적을 순위에 크게 반영해요.")
+        todo.append("구매하신 분께 사진 리뷰를 부탁드리고(리뷰 적립금 올리기), 설치 사진 리뷰를 첫 화면에 보이게 해 보세요."
+                    + (" 쿠팡 Wing > 마케팅 > 체험단(리뷰) 기능도 써 볼 만해요." if plat == "coupang" else " 스마트스토어센터 > 리뷰관리 > 리뷰 이벤트 관리에서 포토리뷰 적립금을 올릴 수 있어요."))
+    # 채널별
+    if plat == "coupang":
+        if rocket_share >= len(top) * 0.6 and best and not best.get("rocket"):
+            why.append(f"상위 {len(top)}개 중 {rocket_share}개가 로켓배송 표시가 있는데 우리 상품은 없어요.")
+            todo.append("이 키워드로 노출되는 상품을 로켓그로스 재고가 있는 옵션으로 연결하거나(Wing > 상품관리 > 상품 조회/수정), 재고가 0이 아닌지 확인해 보세요.")
+        todo.append(f"쿠팡 광고센터 > 광고 관리 > 캠페인 > 수동 키워드에 '{kw}'{_j(kw, '을', '를')[len(kw):]} 넣고 입찰가를 조금 올려 1~2주 판매를 만들어 보세요. 광고로 생긴 판매도 자연 순위에 반영돼요.")
+        todo.append("같은 상품을 여러 계정·노출상품으로 나눠 놓으면 판매 실적이 쪼개져요. 가장 잘 팔리는 노출상품 하나에 판매가 모이게 해 보세요.")
+    else:
+        if catalog_share >= len(top) * 0.4 and best and not best.get("catalog"):
+            why.append(f"상위 {len(top)}개 중 {catalog_share}개가 여러 판매처가 묶인 '가격비교' 상품이에요. 묶음 상품은 판매가 합쳐져 순위가 잘 올라가요.")
+            todo.append("같은 제품이 가격비교로 묶여 있다면 스마트스토어센터 > 상품관리 > 카탈로그 가격관리(가격비교 매칭)에서 매칭 신청을 해 보세요. 우리만 파는 제품이면 단독 상품으로 실적을 쌓는 게 맞아요.")
+        todo.append("스마트스토어센터 > 상품관리 > 상품 조회/수정에서 카테고리가 상위 상품과 같은지, 태그·속성(재질·용도·사이즈)이 채워져 있는지 확인해 보세요.")
+        todo.append(f"네이버 검색광고 > 쇼핑검색광고에서 '{kw}' 클릭이 실제 구매로 이어지는지(전환율) 보고, 클릭만 많고 구매가 없으면 대표 사진·가격부터 손봐 주세요.")
+    return {"keyword": kw, "plat": plat, "name": name, "best": best["rank"] if best else None,
+            "best_mall": best.get("mall") if best else "", "best_title": best["title"] if best else "",
+            "compare": compare, "why": why, "todo": todo,
+            "top": [{"rank": it["rank"], "title": it["title"], "mall": it.get("mall", ""), "price": _won(it.get("price_num")),
+                     "reviews": it.get("reviews")} for it in top[:5]]}

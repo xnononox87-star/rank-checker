@@ -91,7 +91,12 @@ function collectNaverPassive() {
       return { title: (p.productTitle || p.productName || "").replace(/<[^>]+>/g, ""),
                mall: p.mallName || (p.mallInfo && p.mallInfo.name) || "",
                mall_list: malls.join("\n"),
-               text: [p.productTitle, p.productName, p.mallName, p.brand, p.maker].filter(Boolean).join("\n"),
+               text: [p.productTitle, p.productName, p.mallName, p.brand, p.maker,
+                      (p.lowPrice || p.price) ? `${p.lowPrice || p.price}원` : "",
+                      p.reviewCount != null ? `리뷰 ${p.reviewCount}` : "",
+                      p.purchaseCnt != null ? `구매 ${p.purchaseCnt}` : "",
+                      p.keepCnt != null ? `찜 ${p.keepCnt}` : "",
+                      p.scoreInfo ? `평점 ${p.scoreInfo}` : ""].filter(Boolean).join("\n"),
                ad: !!(p.adId || p.adcrUrl), img: p.imageUrl || p.productImageUrl || "", alts: "" };
     });
   } catch (e) {}
@@ -150,7 +155,7 @@ async function collectCoupang() {
     if (img.startsWith("//")) img = "https:" + img;
     box.setAttribute("data-hgg-idx", String(items.length));
     items.push({ idx: items.length, product_id: m[1], ids, name, price: priceM ? priceM[1] : "", img,
-                 alts: [...box.querySelectorAll("img[alt]")].map(i => i.alt).filter(Boolean).join("\n") });
+                 text: t.slice(0, 500), alts: [...box.querySelectorAll("img[alt]")].map(i => i.alt).filter(Boolean).join("\n") });
   }
   return { blocked, url: location.href, items };
 }
