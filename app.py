@@ -196,6 +196,8 @@ with tab1:
         st.session_state["last"] = res
 
     st.markdown("##### 🟢 웨일 확장 확인 기록")
+    st.info("**네이버가 막힐 때 (반자동):** 웨일에서 직접 네이버 가격비교나 쿠팡에 키워드를 검색 → 웨일 툴바의 **H 버튼** 클릭 → "
+            "H 위에 숫자(우리 상품 개수)가 뜨면 끝. 키워드마다 반복한 뒤 이 화면에서 **F5**를 누르면 결과 표에 나와요.")
     st.caption("[순위 확인 시작]을 누르면 자동으로 돌아요. 결과가 안 보이면 아래 [결과 불러오기]. 몇 분 간격으로 계속 돌리지는 마세요.")
     run = E.latest_inbox()
     if run:
@@ -206,7 +208,8 @@ with tab1:
         st.warning("네이버를 **시크릿 창이 아닌 일반 창**으로 검색했어요 (로그인·검색기록이 순위에 섞일 수 있어요). "
                    "웨일 주소창 `whale://extensions` → **HGG 네이버 순위 확인**의 **H 아이콘** 클릭 → "
                    "**'시크릿 모드에서 허용'**(또는 '시크릿 창에서 사용') 켜기 → 다음 확인부터 시크릿 창으로 검색해요.")
-    auto = run and run.get("done") and st.session_state.get("inbox_loaded") != run["run_id"]
+    run_key = f"{run['run_id']}:{len(run.get('results') or {})}:{len(run.get('coupang') or {})}" if run else ""
+    auto = run and run.get("done") and st.session_state.get("inbox_loaded") != run_key
     if (st.button("결과 불러오기") or auto) and run:
         parsed = E.parse_inbox(run, cfg)
         parsed_c = E.parse_inbox_coupang(run, cfg)
@@ -233,7 +236,7 @@ with tab1:
             last.setdefault("coupang", {})[kw] = r
         last["time"] = rt
         st.session_state["last"] = last
-        st.session_state["inbox_loaded"] = run["run_id"]
+        st.session_state["inbox_loaded"] = run_key
     for kw, r in ((st.session_state.get("last") or {}).get("naver") or {}).items():
         if r.get("raw") and os.path.exists(r["raw"]):
             with open(r["raw"], "rb") as f:
