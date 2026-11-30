@@ -1011,6 +1011,9 @@ def parse_inbox(run, cfg):
         if r.get("blocked"):
             out[kw] = {"error": "네이버가 접속을 제한했어요. 몇 시간 뒤에 다시 해 주세요."}
             continue
+        if r.get("error"):
+            out[kw] = {"error": "네이버 " + r["error"]}
+            continue
         if r.get("captcha"):
             out[kw] = {"error": "네이버 보안 확인을 풀지 못해서 건너뛰었어요. 다시 돌려 주세요."}
             continue

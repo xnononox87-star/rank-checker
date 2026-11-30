@@ -111,9 +111,9 @@ async function runSite(site, run, kws, wantIncog) {
 }
 
 // ---------------------------------------------------------------- 네이버: 사람처럼 (메인 → 검색 → 쇼핑 탭 → 가격비교)
-function waitNewTab(openerId, ms) {
+function waitNewTab(openerId, winId, ms) {
   return new Promise(resolve => {
-    const on = t => { if (t.openerTabId === openerId) { chrome.tabs.onCreated.removeListener(on); resolve(t.id); } };
+    const on = t => { if (t.openerTabId === openerId || t.windowId === winId) { chrome.tabs.onCreated.removeListener(on); resolve(t.id); } };
     chrome.tabs.onCreated.addListener(on);
     setTimeout(() => { chrome.tabs.onCreated.removeListener(on); resolve(null); }, ms);
   });
@@ -147,20 +147,30 @@ async function naverOneKeyword(tabId, kw) {
   if (!ok) await chrome.tabs.update(tabId, { url: "https://search.naver.com/search.naver?query=" + encodeURIComponent(kw) });
   await waitUrl(tabId, /search\.naver\.com/, 15000);
   await waitLoaded(tabId); await human(2500, 4500);
-  // 3) 쇼핑 탭 클릭
-  const newTab = waitNewTab(tabId, 12000);
-  const clicked = (await chrome.scripting.executeScript({ target: { tabId }, func: () => {
-    const links = [...document.querySelectorAll("a")].filter(a => (a.innerText || "").trim() === "쇼핑");
-    const a = links.find(x => x.closest('[role="tablist"], .api_flicking_wrap, .lnb_menu, nav, .flick_bx')) || links[0];
-    if (!a) return false;
-    a.click(); return true;
+  // 3) 쇼핑 탭 클릭 (새 탭으로 열리지 않게 같은 탭에서 열기)
+  const win = (await chrome.tabs.get(tabId)).windowId;
+  const newTab = waitNewTab(tabId, win, 15000);
+  const href = (await chrome.scripting.executeScript({ target: { tabId }, func: () => {
+    const cand = [...document.querySelectorAll('a, [role="tab"]')]
+      .filter(a => (a.innerText || a.textContent || "").replace(/\s+/g, "") === "쇼핑");
+    const a = cand.find(x => /shopping|where=shop|ssc=tab\.shop/.test(x.href || "")) || cand[0];
+    if (!a) return null;
+    const link = a.closest("a") || a;
+    try { link.removeAttribute("target"); link.target = "_self"; } catch (e) {}
+    link.scrollIntoView({ block: "center" });
+    link.click();
+    return link.href || "";
   } }))[0].result;
   let shopTab = tabId;
-  if (clicked) {
-    const nt = await newTab;
-    if (nt) shopTab = nt;
+  const nt = await Promise.race([newTab, waitUrl(tabId, /shopping\.naver\.com/, 15000).then(() => null)]);
+  if (nt) shopTab = nt;
+  if (!/shopping\.naver\.com/.test((await chrome.tabs.get(shopTab)).url || "") && href && /^https?:/.test(href)) {
+    await chrome.tabs.update(tabId, { url: href });   // 눌러도 안 넘어가면 쇼핑 탭 주소로 직접
+    shopTab = tabId;
   }
-  await waitUrl(shopTab, /shopping\.naver\.com/, 15000);
+  if (!(await waitUrl(shopTab, /shopping\.naver\.com/, 20000))) {
+    return { data: { error: "쇼핑 탭으로 들어가지 못했어요.", items: [], url: (await chrome.tabs.get(shopTab)).url }, shopTab };
+  }
   await waitLoaded(shopTab); await human(3000, 5000);
   // 4) 화면을 건드리지 않고 읽기 (데이터가 없으면 그때만 화면 칸 읽기)
   let data = (await chrome.scripting.executeScript({ target: { tabId: shopTab }, func: collectNaverPassive }))[0].result;
@@ -192,6 +202,14 @@ async function runNaverHuman(run, kws, wantIncog) {
     try { res = await naverOneKeyword(tabId, kw); }
     catch (e) { log(`[네이버] '${kw}' 진행 중 오류: ${e.message}`, "err"); continue; }
     let { data, shopTab } = res;
+    if (data.error) {
+      log(`[네이버] '${kw}' ${data.error} (${data.url || ""})`, "err");
+      try { await fetch(API + "/result", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: run, site: "naver", keyword: kw, incognito: incog, ...data }) }); } catch (e) {}
+      if (shopTab !== tabId) { try { await chrome.tabs.remove(shopTab); } catch (e) {} }
+      if (i < kws.length - 1) await human(60000, 180000);
+      continue;
+    }
     if (data.login && incog) {
       log("[네이버] 시크릿 창에서 로그인을 요구해서 일반 창으로 바꿀게요.", "err");
       try { await chrome.windows.remove(winId); } catch (e) {}
