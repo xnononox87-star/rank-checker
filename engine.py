@@ -1114,7 +1114,7 @@ def analyze(kw, plat, items, cfg, goal=20):
     if top_buys is not None:
         compare.append(("구매 수(중간값)", f"{top_buys:,}건", (f"{best['buys']:,}건" if best and best.get("buys") is not None else "-")))
     if plat == "coupang":
-        compare.append(("로켓배송 표시", f"{rocket_share}/{len(top)}개", ("있음" if best and best.get("rocket") else ("없음" if best else "-"))))
+        pass  # 우리 상품은 로켓배송이 안 되는 상품이라 비교하지 않음
     else:
         compare.append(("가격비교 묶음(카탈로그) 상품", f"{catalog_share}/{len(top)}개", ("묶음" if best and best.get("catalog") else ("단독" if best else "-"))))
 
@@ -1155,9 +1155,7 @@ def analyze(kw, plat, items, cfg, goal=20):
                     + (" 쿠팡 Wing > 마케팅 > 체험단(리뷰) 기능도 써 볼 만해요." if plat == "coupang" else " 스마트스토어센터 > 리뷰관리 > 리뷰 이벤트 관리에서 포토리뷰 적립금을 올릴 수 있어요."))
     # 채널별
     if plat == "coupang":
-        if rocket_share >= len(top) * 0.6 and best and not best.get("rocket"):
-            why.append(f"상위 {len(top)}개 중 {rocket_share}개가 로켓배송 표시가 있는데 우리 상품은 없어요.")
-            todo.append("이 키워드로 노출되는 상품을 로켓그로스 재고가 있는 옵션으로 연결하거나(Wing > 상품관리 > 상품 조회/수정), 재고가 0이 아닌지 확인해 보세요.")
+        todo.append("쿠팡 Wing > 상품관리 > 상품 조회/수정 > 검색어(검색태그)에 상품명에 못 넣은 관련 검색어를 채워 보세요. 상품명은 짧게, 나머지 검색어는 태그로 넣는 게 쿠팡 권장 방식이에요.")
         todo.append(f"쿠팡 광고센터 > 광고 관리 > 캠페인 > 수동 키워드에 '{kw}'{_j(kw, '을', '를')[len(kw):]} 넣고 입찰가를 조금 올려 1~2주 판매를 만들어 보세요. 광고로 생긴 판매도 자연 순위에 반영돼요.")
         todo.append("같은 상품을 여러 계정·노출상품으로 나눠 놓으면 판매 실적이 쪼개져요. 가장 잘 팔리는 노출상품 하나에 판매가 모이게 해 보세요.")
     else:
