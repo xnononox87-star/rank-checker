@@ -175,14 +175,14 @@ with tab1:
                 if state == "waiting" and time.time() - t0 > 60:
                     wait_box.warning("웨일 확장이 응답하지 않아요. 웨일이 켜져 있는지, whale://extensions 에서 'HGG 네이버 순위 확인'의 [새로고침]을 눌렀는지 확인해 주세요.")
                     break
-                if time.time() - t0 > 1200:
-                    wait_box.warning("네이버 확인이 오래 걸려서 기다리기를 멈췄어요. 끝나면 [네이버 결과 불러오기]를 눌러 주세요.")
+                if time.time() - t0 > 2400:
+                    wait_box.warning("확인이 오래 걸려서 기다리기를 멈췄어요. 지금까지 끝난 키워드만 보여 드려요. 다 끝나면 [결과 불러오기]를 눌러 주세요.")
                     break
-                wait_box.info(f"웨일에서 확인 중... ({n}/{len(kws) * (int(w_naver) + int(w_coupang))}) · 차단을 피하려고 키워드 사이를 띄워서 10~15분쯤 걸려요. 다른 일 하셔도 돼요")
+                wait_box.info(f"웨일에서 확인 중... ({n}/{len(kws) * (int(w_naver) + int(w_coupang))}) · 차단을 피하려고 키워드 사이를 띄워서 15~20분쯤 걸려요. 다른 일 하셔도 돼요")
                 time.sleep(3)
             wait_box.empty()
-            st.session_state["last"] = res
             st.session_state.pop("inbox_loaded", None)
+            st.session_state["force_load"] = True   # 끝났든 아니든 지금까지 받은 결과를 바로 불러오기
         for plat in ("naver", "coupang"):
             if plat == "naver" and not use_naver:
                 continue
@@ -193,7 +193,8 @@ with tab1:
                     r["before"] = E.previous_ranks(plat, kw, before_time=run_time)
                     E.append_history({"time": run_time, "platform": plat, "keyword": kw, "ok": True,
                                       "our_ranks": s["our_ranks"], "status": s["status"]})
-        st.session_state["last"] = res
+        if not naver_run:
+            st.session_state["last"] = res
 
     st.markdown("##### 🟢 웨일 확장 확인 기록")
     st.info("**네이버가 막힐 때 (반자동):** 웨일에서 직접 네이버 가격비교나 쿠팡에 키워드를 검색 → 웨일 툴바의 **H 버튼** 클릭 → "
@@ -209,7 +210,7 @@ with tab1:
                    "웨일 주소창 `whale://extensions` → **HGG 네이버 순위 확인**의 **H 아이콘** 클릭 → "
                    "**'시크릿 모드에서 허용'**(또는 '시크릿 창에서 사용') 켜기 → 다음 확인부터 시크릿 창으로 검색해요.")
     run_key = f"{run['run_id']}:{len(run.get('results') or {})}:{len(run.get('coupang') or {})}" if run else ""
-    auto = run and run.get("done") and st.session_state.get("inbox_loaded") != run_key
+    auto = run and (run.get("done") or st.session_state.pop("force_load", False)) and st.session_state.get("inbox_loaded") != run_key
     if (st.button("결과 불러오기") or auto) and run:
         parsed = E.parse_inbox(run, cfg)
         parsed_c = E.parse_inbox_coupang(run, cfg)
@@ -361,7 +362,11 @@ with tab1:
                         reports.append(rep)
         st.write("")
         st.subheader("🛠 개선할 점 (우리 최고 순위가 20위 밖인 키워드)")
-        if not reports:
+        _checked = sum(1 for _kw in (kws if kws else cfg["keywords"]) for _p in ("naver", "coupang")
+                       if "items" in (res[_p].get(_kw) or {}))
+        if not _checked:
+            st.info("아직 읽어 온 순위가 없어서 분석하지 못했어요. 위의 [결과 불러오기]를 눌러 주세요.")
+        elif not reports:
             st.success("이번 확인에서는 모든 키워드가 20위 안에 있어요.")
         for rep in reports:
             head = f"{rep['best']}위" if rep["best"] else "1페이지에 없음"
