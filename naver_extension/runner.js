@@ -204,7 +204,7 @@ async function runNaverHuman(run, kws, wantIncog) {
       log(`[네이버] '${kw}' ${data.error} (${data.url || ""})`, "err");
       try { await fetch(API + "/result", { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ run_id: run, site: "naver", keyword: kw, incognito: w.incog, ...data }) }); } catch (e) {}
-      if (i < kws.length - 1) await human(60000, 180000);
+      if (i < kws.length - 1) await human(40000, 90000);
       continue;
     }
     if (data.captcha) {
@@ -224,7 +224,7 @@ async function runNaverHuman(run, kws, wantIncog) {
     if (shopTab !== tabId) { try { await chrome.tabs.remove(tabId); } catch (e) {} }  // 쇼핑이 따로 열렸으면 빈 검색 탭만 정리
     if (data.blocked) { log("[네이버] 접속이 제한됐어요. 네이버 확인을 멈출게요. 며칠 쉬었다가 다시 해 주세요.", "err"); break; }
     log(`[네이버] '${kw}' 완료 (${(data.items || []).length}개 상품) — 탭은 남겨 뒀어요`, "ok");
-    if (i < kws.length - 1) await human(60000, 180000);   // 사람처럼 1~3분 불규칙 간격
+    if (i < kws.length - 1) await human(40000, 90000);   // 사람처럼 40초~1분30초 불규칙 간격
   }
 }
 
