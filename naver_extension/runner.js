@@ -152,17 +152,27 @@ async function naverOneKeyword(tabId, kw) {
   // 3) 쇼핑 탭 클릭 (새 탭으로 열리지 않게 같은 탭에서 열기)
   const win = (await chrome.tabs.get(tabId)).windowId;
   const newTab = waitNewTab(tabId, win, 15000);
-  const href = (await chrome.scripting.executeScript({ target: { tabId }, func: () => {
-    const cand = [...document.querySelectorAll('a, [role="tab"]')]
-      .filter(a => (a.innerText || a.textContent || "").replace(/\s+/g, "") === "쇼핑");
-    const a = cand.find(x => /shopping|where=shop|ssc=tab\.shop/.test(x.href || "")) || cand[0];
-    if (!a) return null;
-    const link = a.closest("a") || a;
-    try { link.removeAttribute("target"); link.target = "_self"; } catch (e) {}
-    link.scrollIntoView({ block: "center" });
-    link.click();
-    return link.href || "";
-  } }))[0].result;
+  const pick = (await chrome.scripting.executeScript({ target: { tabId }, args: [kw], func: (kw) => {
+    const SHOP = /search\.shopping\.naver\.com|shopping\.naver\.com\/(ns\/)?search|where=shop|ssc=tab\.shop/;
+    const txt = el => (el.innerText || el.textContent || "").replace(/\s+/g, "");
+    const all = [...document.querySelectorAll("a")];
+    // 1) '쇼핑' 글자가 있는 짧은 링크(탭) 중 쇼핑 주소로 가는 것  2) 쇼핑 주소로 가는 짧은 링크  3) '쇼핑' 글자 링크
+    const a = all.find(x => /^쇼핑/.test(txt(x)) && txt(x).length <= 8 && SHOP.test(x.href || "")) ||
+              all.find(x => SHOP.test(x.href || "") && txt(x).length <= 8 && /쇼핑/.test(txt(x) + (x.getAttribute("aria-label") || ""))) ||
+              all.find(x => /^쇼핑(새창|새\s*창)?$/.test(txt(x)));
+    if (a) {
+      try { a.removeAttribute("target"); a.target = "_self"; } catch (e) {}
+      a.scrollIntoView({ block: "center" });
+      a.click();
+      return { how: "탭 클릭", href: a.href || "" };
+    }
+    // 쇼핑 탭을 못 찾으면 검색 화면에서 쇼핑 검색 주소로 이동(검색 화면에서 넘어간 것으로 남음)
+    const url = "https://search.shopping.naver.com/ns/search?query=" + encodeURIComponent(kw);
+    location.href = url;
+    return { how: "주소 이동", href: url };
+  } }))[0].result || {};
+  const href = pick.href;
+  log(`[네이버] '${kw}' 쇼핑으로 이동 (${pick.how || "?"})`);
   let shopTab = tabId;
   const nt = await Promise.race([newTab, waitUrl(tabId, /shopping\.naver\.com/, 15000).then(() => null)]);
   if (nt) shopTab = nt;
