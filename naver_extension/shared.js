@@ -115,7 +115,7 @@ async function collectCoupang() {
   }
   window.scrollTo(0, 0);
   const text = document.body.innerText || "";
-  const blocked = /Access Denied|접근이 차단|비정상적인/.test(text.slice(0, 2000)) || /denied/i.test(document.title);
+  const blocked = /Access Denied|접근이 차단|비정상적인|사용권한이 없습니다/.test(text.slice(0, 2000)) || /denied/i.test(document.title);
   const cards = new Map();
   for (const a of document.querySelectorAll('a[href*="/vp/products/"]')) {
     const card = a.closest("li") || a.parentElement;

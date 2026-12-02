@@ -53,10 +53,35 @@ async function runSite(site, run, kws, wantIncog) {
       const kw = kws[i], url = S.url(kw);
       log(`[${S.label}] (${i + 1}/${kws.length}) '${kw}' 새 탭에서 검색 중...`);
       let tabId;
-      try { tabId = await newSearchTab(url, w); }
+      let data = { blocked: false, url, items: [] };
+      try { tabId = await newSearchTab(site === "coupang" ? "https://www.coupang.com/" : url, w); }
       catch (e) { log(`[${S.label}] 탭을 열지 못했어요: ${e.message}`, "err"); break; }
       await waitLoaded(tabId); await sleep(2500 + Math.random() * 2000);
-      let data = { blocked: false, url, items: [] };
+      if (site === "coupang") {   // 사람처럼: 쿠팡 메인 → 검색창에 입력 → 검색
+        const typed = await chrome.scripting.executeScript({ target: { tabId }, args: [kw], func: async (kw) => {
+          const sleep = ms => new Promise(r => setTimeout(r, ms));
+          if (/사용권한이 없습니다|Access Denied/i.test((document.body && document.body.innerText || "").slice(0, 2000))) return "blocked";
+          const q = document.querySelector('#headerSearchKeyword, input[name="q"], input[type="search"]');
+          if (!q) return "noinput";
+          q.focus(); q.value = "";
+          for (const ch of kw) { q.value += ch; q.dispatchEvent(new Event("input", { bubbles: true })); await sleep(120 + Math.random() * 180); }
+          await sleep(500 + Math.random() * 600);
+          const b = document.querySelector('#headerSearchBtn, button.search-btn, form button[type="submit"]');
+          if (b) b.click(); else if (q.form) q.form.submit(); else return "nobutton";
+          return "ok";
+        } }).then(x => x[0].result).catch(() => "error");
+        if (typed === "blocked") {
+          data = { blocked: true, url: "https://www.coupang.com/", items: [] };
+        } else {
+          if (typed !== "ok") await chrome.tabs.update(tabId, { url });   // 검색창을 못 찾으면 검색 주소로
+          const t0 = Date.now();
+          while (Date.now() - t0 < 20000) {
+            try { if (/\/np\/search|\/search\?/.test((await chrome.tabs.get(tabId)).url || "")) break; } catch (e) {}
+            await sleep(500);
+          }
+          await waitLoaded(tabId); await sleep(2500 + Math.random() * 2500);
+        }
+      }
       let readErr = "";
       const collectNow = () => withLock(async () => {
         if (site === "naver") {   // 가려진 창은 아래쪽 상품을 안 불러와서, 읽는 동안 앞으로 띄운다
@@ -65,8 +90,10 @@ async function runSite(site, run, kws, wantIncog) {
         }
         return (await chrome.scripting.executeScript({ target: { tabId }, func: S.collect }))[0].result;
       });
-      try { data = await collectNow(); }
-      catch (e) { readErr = e.message || String(e); }
+      if (!data.blocked) {
+        try { data = await collectNow(); }
+        catch (e) { readErr = e.message || String(e); }
+      }
       if (readErr) {
         let cur = "";
         try { cur = (await chrome.tabs.get(tabId)).url || ""; } catch (e) {}
@@ -105,7 +132,7 @@ async function runSite(site, run, kws, wantIncog) {
       } catch (e) { log("순위 확인 프로그램과 연결이 끊겼어요. run.bat 이 켜져 있는지 확인해 주세요.", "err"); break; }
       if (data.blocked) { log(`[${S.label}] 접속이 제한됐어요. ${S.label} 확인을 멈출게요. 몇 시간 뒤에 다시 해 주세요.`, "err"); break; }
       log(`[${S.label}] '${kw}' 완료 (${(data.items || []).length}개 상품) — 탭은 남겨 둘게요`, "ok");
-      if (i < kws.length - 1) await sleep(site === "naver" ? 60000 + Math.random() * 60000 : 40000 + Math.random() * 40000);
+      if (i < kws.length - 1) await sleep(site === "naver" ? 60000 + Math.random() * 60000 : 70000 + Math.random() * 80000);
     }
   } catch (e) { log(`[${S.label}] 오류로 멈췄어요: ${e.message}`, "err"); }
 }

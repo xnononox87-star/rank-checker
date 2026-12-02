@@ -984,7 +984,7 @@ def parse_inbox_coupang(run, cfg, shot_dir=None):
     out = {}
     for kw, r in (run.get("coupang") or {}).items():
         if r.get("blocked"):
-            out[kw] = {"error": "쿠팡이 접속을 막았어요(Access Denied). 몇 시간 뒤에 다시 해 주세요."}
+            out[kw] = {"error": "쿠팡이 접속을 막았어요(사용권한 없음). 하루 쉬었다가 다시 해 주세요."}
             continue
         raw = r.get("items") or []
         if not raw:
