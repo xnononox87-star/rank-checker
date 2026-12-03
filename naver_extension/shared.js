@@ -198,10 +198,16 @@ async function captureItem(tabId, idx) {
 }
 
 async function addShots(tabId, data) {
+  // 사진 주소가 있으면 그 사진을 그대로 쓰고, 창을 앞으로 띄워 캡처하지 않는다 (다른 일 하는 데 방해되지 않게)
+  let captured = false;
   for (const it of (data.items || [])) {
-    if (isOurs(it)) { it.ours_js = true; it.shot = await captureItem(tabId, it.idx); }
+    if (!isOurs(it)) continue;
+    it.ours_js = true;
+    if (it.img && /^https?:/.test(it.img)) continue;
+    it.shot = await captureItem(tabId, it.idx);
+    captured = true;
   }
-  try { await chrome.scripting.executeScript({ target: { tabId }, func: () => window.scrollTo(0, 0) }); } catch (e) {}
+  if (captured) { try { await chrome.scripting.executeScript({ target: { tabId }, func: () => window.scrollTo(0, 0) }); } catch (e) {} }
 }
 
 // ---------------------------------------------------------------- 실행
